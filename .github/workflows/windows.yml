@@ -1,0 +1,83 @@
+# Compile et teste à chaque envoi ; un tag « v* » publie en plus une version sur GitHub.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Rust
+        run: rustup update stable --no-self-update
+
+      - name: Version du tag identique à celle du projet
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          if (-not (Select-String -Path Cargo.toml -SimpleMatch "version = `"$($env:GITHUB_REF_NAME.Substring(1))`"")) {
+            throw "Le tag $env:GITHUB_REF_NAME ne correspond pas à la version de Cargo.toml"
+          }
+
+      - name: Compiler l'application
+        run: cargo build --release --workspace --locked
+
+      # Ces fichiers sont chargés par les jeux : ils ne doivent dépendre d'aucune DLL Visual C++.
+      - name: Compiler les DLL des jeux en version autonome
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p npclient -p ftclient -p trackir --target-dir target/static
+
+      - name: Utiliser les versions autonomes
+        run: Copy-Item target/static/release/NPClient64.dll, target/static/release/freetrackclient64.dll, target/static/release/TrackIR.exe target/release -Force
+
+      - name: Tester
+        run: cargo test --release --locked -p camtracker6d -p ftshm
+
+      - name: Préparer le zip
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "CamTracker6D-$env:GITHUB_REF_NAME-windows-x64" -replace '[^\w.-]', '-'
+          $dir = "dist/$name"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item target/release/camtracker6d.exe, target/release/camtracker6d-cli.exe, target/release/NPClient64.dll, target/release/freetrackclient64.dll, target/release/TrackIR.exe, target/release/DirectML.dll, README.md, LICENSE $dir
+          Copy-Item licenses $dir -Recurse
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
+          foreach ($f in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$($crt.FullName)/$f" $dir }
+          Compress-Archive $dir "dist/$name.zip"
+          "ZIP=dist/$name.zip" >> $env:GITHUB_ENV
+          Get-ChildItem $dir
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CamTracker6D-windows-x64
+          path: ${{ env.ZIP }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: CamTracker6D-windows-x64
+          path: dist
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "CamTracker6D $GITHUB_REF_NAME" --notes-file .github/notes-version.md $prerelease
