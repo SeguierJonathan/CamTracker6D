@@ -4,11 +4,12 @@ Suivi de la tête par webcam, sur 6 axes (3 rotations et 3 déplacements), envoy
 
 ## Utilisation (Windows 64 bits)
 
-1. Télécharger le `.zip` dans les [Releases](https://github.com/SeguierJonathan/CamTracker6D/releases) et tout décompresser.
-2. Lancer `camtracker6d.exe` **avant** le jeu.
+1. Télécharger et lancer `CamTracker6D-Setup` depuis les [Releases](https://github.com/SeguierJonathan/CamTracker6D/releases) (sans droits administrateur).
+2. Lancer CamTracker6D depuis le menu Démarrer, **avant** le jeu.
 3. Regarder l'écran normalement et appuyer sur F9 pour centrer la vue.
 
-Garder tous les fichiers du dossier ensemble.
+La désinstallation se fait depuis les paramètres de Windows. Les réglages restent dans
+`%APPDATA%\CamTracker6D`.
 
 ## Sorties
 
@@ -52,6 +53,7 @@ Un paquet de 48 octets environ toutes les 4 ms, vers `127.0.0.1:4242` par défau
 - `npclient`, `ftclient` : DLL chargées par les jeux
 - `trackir` : processus factice que certains jeux recherchent
 - `ftshm` : mémoire partagée FreeTrack
+- `installer` : script de l'installateur Windows (Inno Setup)
 
 ## Crédits
 
@@ -64,7 +66,7 @@ Détails et licences : dossier `licenses`.
 ## Publier une version
 
 Changer `version` dans `Cargo.toml`, compiler (pour mettre à jour `Cargo.lock`), puis envoyer un tag `v` identique,
-par exemple `v0.2.0` : GitHub compile, teste et publie le `.zip`.
+par exemple `v0.2.0` : GitHub compile, teste et publie l'installateur.
 
 ## Licence
 

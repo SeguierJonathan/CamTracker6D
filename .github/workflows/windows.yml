@@ -42,25 +42,44 @@ jobs:
       - name: Tester
         run: cargo test --release --locked -p camtracker6d -p ftshm
 
-      - name: Préparer le zip
+      - name: Rassembler les fichiers
         run: |
           $ErrorActionPreference = 'Stop'
-          $name = "CamTracker6D-$env:GITHUB_REF_NAME-windows-x64" -replace '[^\w.-]', '-'
-          $dir = "dist/$name"
+          $dir = "$PWD/dist/app"
           New-Item -ItemType Directory $dir | Out-Null
           Copy-Item target/release/camtracker6d.exe, target/release/camtracker6d-cli.exe, target/release/NPClient64.dll, target/release/freetrackclient64.dll, target/release/TrackIR.exe, target/release/DirectML.dll, README.md, LICENSE $dir
           Copy-Item licenses $dir -Recurse
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
           $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Sort-Object { [version]$_.Parent.Parent.Name } | Select-Object -Last 1
           foreach ($f in 'msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') { Copy-Item "$($crt.FullName)/$f" $dir }
-          Compress-Archive $dir "dist/$name.zip"
-          "ZIP=dist/$name.zip" >> $env:GITHUB_ENV
-          Get-ChildItem $dir
+
+      - name: Fabriquer l'installateur
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), 'version = "([^"]+)"').Groups[1].Value
+          & $iscc "/DVersion=$version" "/DSource=$PWD\dist\app" "/DOutput=$PWD\dist" installer\camtracker6d.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup' }
+
+      - name: Tester l'installateur
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-Item dist/CamTracker6D-Setup-*.exe).FullName
+          $dir = "$env:RUNNER_TEMP\essai installation"
+          $p = Start-Process $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installation : code $($p.ExitCode)" }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\CamTracker6D.lnk")) { throw 'raccourci absent' }
+          & "$dir\camtracker6d-cli.exe" image app/tests/astronaut.png
+          if ($LASTEXITCODE -ne 0) { throw 'application installée en échec' }
+          Start-Process "$dir\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
+          for ($i = 0; $i -lt 20 -and (Test-Path "$dir\camtracker6d.exe"); $i++) { Start-Sleep 1 }
+          if (Test-Path "$dir\camtracker6d.exe") { throw 'désinstallation incomplète' }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: CamTracker6D-windows-x64
-          path: ${{ env.ZIP }}
+          name: CamTracker6D-Setup
+          path: dist/CamTracker6D-Setup-*.exe
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -72,7 +91,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v7
         with:
-          name: CamTracker6D-windows-x64
+          name: CamTracker6D-Setup
           path: dist
       - name: Publier
         env:
@@ -80,4 +99,4 @@ jobs:
         run: |
           prerelease=""
           case "$GITHUB_REF_NAME" in v0.*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "CamTracker6D $GITHUB_REF_NAME" --notes-file .github/notes-version.md $prerelease
+          gh release create "$GITHUB_REF_NAME" dist/*.exe --verify-tag --title "CamTracker6D $GITHUB_REF_NAME" --notes-file .github/notes-version.md $prerelease
