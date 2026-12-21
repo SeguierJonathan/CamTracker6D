@@ -1,0 +1,11 @@
+[package]
+name = "ftclient"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "freetrackclient64"
+crate-type = ["cdylib"]
+
+[dependencies]
+ftshm = { path = "../ftshm" }

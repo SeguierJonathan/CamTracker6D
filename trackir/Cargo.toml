@@ -1,0 +1,8 @@
+[package]
+name = "trackir"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "TrackIR"
+path = "src/main.rs"

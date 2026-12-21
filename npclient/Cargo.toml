@@ -1,0 +1,11 @@
+[package]
+name = "npclient"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "NPClient64"
+crate-type = ["cdylib"]
+
+[dependencies]
+ftshm = { path = "../ftshm" }
