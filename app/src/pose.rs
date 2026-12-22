@@ -85,7 +85,8 @@ pub struct OneEuro {
 }
 
 impl OneEuro {
-    /// `jitter` : vitesse en dessous de laquelle on considère le mouvement comme du bruit.
+    /// `jitter` : vitesse typique du bruit de mesure. Le lissage se relâche progressivement
+    /// autour de ce seuil, sans cran : un seuil franc donne une sensation d'accroche au démarrage.
     pub fn update(&mut self, v: f64, dt: f64, min_cutoff: f64, beta: f64, jitter: f64) -> f64 {
         let alpha = |cutoff: f64| {
             let tau = 1.0 / (std::f64::consts::TAU * cutoff);
@@ -95,7 +96,8 @@ impl OneEuro {
             None => (v, 0.0),
             Some((prev, prev_speed)) => {
                 let speed = prev_speed + alpha(1.0) * ((v - prev) / dt - prev_speed);
-                let a = alpha(min_cutoff + beta * (speed.abs() - jitter).max(0.0));
+                let s = speed.abs();
+                let a = alpha(min_cutoff + beta * s * s / (s + jitter));
                 (prev + a * (v - prev), speed)
             }
         };
@@ -116,11 +118,11 @@ impl PoseFilter {
         let min_cutoff = 3.0 * (0.05f64 / 3.0).powf(cfg.smoothing.clamp(0.0, 1.0));
         // Tête très tournée : le visage est vu de profil et la mesure devient bruitée,
         // alors que le gain l'amplifie. On lisse d'autant plus à l'arrêt, sans ralentir les mouvements.
-        let k = 1.0 + (p[YAW].abs() - 25.0).max(0.0) / 8.0 + (p[PITCH].abs() - 20.0).max(0.0) / 8.0;
+        let k = 1.0 + (p[YAW].abs() - 25.0).max(0.0) / 6.0 + (p[PITCH].abs() - 20.0).max(0.0) / 6.0;
         std::array::from_fn(|i| {
             // Le tremblement de la mesure a lui aussi une vitesse : sous ce seuil, il ne
             // doit pas désactiver le lissage. Un vrai mouvement de tête est bien plus rapide.
-            self.0[i].update(p[i], dt, min_cutoff * NOISE[i] / k, cfg.reactivity * SPEED[i], 8.0 * k / SPEED[i])
+            self.0[i].update(p[i], dt, min_cutoff * NOISE[i] / k, cfg.reactivity * SPEED[i], 4.0 * k / SPEED[i])
         })
     }
 }
@@ -226,5 +228,38 @@ mod tests {
         }
         println!("variation de la vue à 50° avec ±1,5° de bruit : {:.2}°", hi - lo);
         assert!(hi - lo < 1.0, "{}", hi - lo);
+    }
+
+    /// Un départ lent depuis le centre ne doit pas « coller » : le retard reste modéré
+    /// et la vue suit le mouvement dès le début, sans à-coup quand il accélère.
+    #[test]
+    fn no_catch_when_starting_to_turn() {
+        let cfg = Config::default();
+        let mut f = PoseFilter::default();
+        let dt = 1.0 / 30.0;
+        for _ in 0..60 {
+            f.update(&[0.0; 6], dt, &cfg);
+        }
+        let mut prev = 0.0;
+        let mut max_step: f64 = 0.0;
+        let view = |h: f64| map_axis(h, YAW, &cfg.axes[YAW]);
+        let mut head = 0.0;
+        for i in 1..=45 {
+            // 0 → 20°/s en 1,5 s : début de rotation progressif.
+            let speed = 20.0 * i as f64 / 45.0;
+            head += speed * dt;
+            let filtered = f.update(&[head, 0.0, 0.0, 0.0, 0.0, 0.0], dt, &cfg)[YAW];
+            let v = view(filtered);
+            // Pas de la vue au-delà de celui de la tête : un rattrapage brusque = à-coup.
+            max_step = max_step.max((v - prev) - (view(head) - view(head - speed * dt)));
+            prev = v;
+            if i == 15 || i == 45 {
+                let lag = (head - filtered) / speed * 1000.0;
+                println!("à {speed:.1}°/s : retard {lag:.0} ms");
+                assert!(lag < 150.0, "{lag}");
+            }
+        }
+        println!("plus grand rattrapage d'une image à l'autre : {max_step:.2}°");
+        assert!(max_step < 1.0, "{max_step}");
     }
 }

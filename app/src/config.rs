@@ -20,7 +20,7 @@ impl Default for AxisConfig {
 }
 
 /// Version du format des réglages, pour faire évoluer les valeurs par défaut.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 fn first_version() -> u32 {
     1
@@ -52,13 +52,13 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let rot = |gain, max| AxisConfig { gain, max, deadzone: 0.5, curve: 1.3, ..Default::default() };
+        let rot = |gain, max| AxisConfig { gain, max, deadzone: 0.2, curve: 1.0, ..Default::default() };
         let pos = AxisConfig { gain: 1.5, max: 50.0, deadzone: 0.2, ..Default::default() };
         Self {
             version: VERSION,
             camera: 0,
             fov: 70.0,
-            smoothing: 0.6,
+            smoothing: 0.45,
             reactivity: 0.03,
             fluidity: 0.06,
             pivot_down: 8.0,
@@ -102,6 +102,22 @@ impl Config {
                 self.reactivity = new.reactivity;
             }
         }
+        if self.version < 3 {
+            // Une courbe > 1 rend la vue presque immobile au centre puis l'accélère :
+            // ressenti comme une accroche en commençant à tourner.
+            for (a, n) in self.axes[..3].iter_mut().zip(&new.axes) {
+                if a.curve == 1.3 {
+                    a.curve = n.curve;
+                }
+                if a.deadzone == 0.5 {
+                    a.deadzone = n.deadzone;
+                }
+            }
+            // Le renfort aux grands angles permet un lissage plus léger au centre.
+            if self.smoothing == 0.6 {
+                self.smoothing = new.smoothing;
+            }
+        }
         self.version = VERSION;
         self
     }
@@ -122,7 +138,7 @@ mod tests {
     fn toml_round_trip() {
         let c = Config { camera: 2, ..Default::default() };
         assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&c).unwrap()).unwrap(), c);
-        let mut partial = toml::from_str::<Config>("version = 2\ncamera = 2").unwrap();
+        let mut partial = toml::from_str::<Config>("version = 3\ncamera = 2").unwrap();
         assert_eq!(partial, c, "champs absents = défaut");
         partial = partial.upgrade();
         assert_eq!(partial, c);
