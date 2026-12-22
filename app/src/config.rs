@@ -19,15 +19,27 @@ impl Default for AxisConfig {
     }
 }
 
+/// Version du format des réglages, pour faire évoluer les valeurs par défaut.
+const VERSION: u32 = 2;
+
+fn first_version() -> u32 {
+    1
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Absent des fichiers de la version 0.1.0.
+    #[serde(default = "first_version")]
+    pub version: u32,
     pub camera: u32,
     /// Champ de vision diagonal de la caméra, en degrés.
     pub fov: f64,
     /// 0 = brut, 1 = très lissé.
     pub smoothing: f64,
     pub reactivity: f64,
+    /// Temps de glissement vers chaque nouvelle mesure, en secondes.
+    pub fluidity: f64,
     /// Pivot du cou, en cm sous et derrière le centre du visage.
     pub pivot_down: f64,
     pub pivot_back: f64,
@@ -43,10 +55,12 @@ impl Default for Config {
         let rot = |gain, max| AxisConfig { gain, max, deadzone: 0.5, curve: 1.3, ..Default::default() };
         let pos = AxisConfig { gain: 1.5, max: 50.0, deadzone: 0.2, ..Default::default() };
         Self {
+            version: VERSION,
             camera: 0,
             fov: 70.0,
-            smoothing: 0.4,
-            reactivity: 0.05,
+            smoothing: 0.6,
+            reactivity: 0.03,
+            fluidity: 0.06,
             pivot_down: 8.0,
             pivot_back: 4.0,
             hotkey: "F9".into(),
@@ -71,10 +85,25 @@ impl Config {
     pub fn load() -> Self {
         let Some(path) = Self::path() else { return Self::default() };
         let Ok(text) = std::fs::read_to_string(&path) else { return Self::default() };
-        toml::from_str(&text).unwrap_or_else(|_| {
+        toml::from_str::<Self>(&text).map(Self::upgrade).unwrap_or_else(|_| {
             let _ = std::fs::rename(&path, path.with_extension("toml.invalide"));
             Self::default()
         })
+    }
+
+    /// Adopte les nouvelles valeurs par défaut, sauf pour ce que l'utilisateur a modifié.
+    fn upgrade(mut self) -> Self {
+        let new = Self::default();
+        if self.version < 2 {
+            if self.smoothing == 0.4 {
+                self.smoothing = new.smoothing;
+            }
+            if self.reactivity == 0.05 {
+                self.reactivity = new.reactivity;
+            }
+        }
+        self.version = VERSION;
+        self
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
@@ -93,6 +122,17 @@ mod tests {
     fn toml_round_trip() {
         let c = Config { camera: 2, ..Default::default() };
         assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&c).unwrap()).unwrap(), c);
-        assert_eq!(toml::from_str::<Config>("camera = 2").unwrap(), c, "champs absents = défaut");
+        let mut partial = toml::from_str::<Config>("version = 2\ncamera = 2").unwrap();
+        assert_eq!(partial, c, "champs absents = défaut");
+        partial = partial.upgrade();
+        assert_eq!(partial, c);
+    }
+
+    #[test]
+    fn upgrades_untouched_settings_only() {
+        let old = toml::from_str::<Config>("smoothing = 0.4\nreactivity = 0.2").unwrap().upgrade();
+        assert_eq!(old.version, VERSION);
+        assert_eq!(old.smoothing, Config::default().smoothing, "valeur d'origine : mise à jour");
+        assert_eq!(old.reactivity, 0.2, "valeur modifiée : conservée");
     }
 }

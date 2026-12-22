@@ -85,7 +85,8 @@ pub struct OneEuro {
 }
 
 impl OneEuro {
-    pub fn update(&mut self, v: f64, dt: f64, min_cutoff: f64, beta: f64) -> f64 {
+    /// `jitter` : vitesse en dessous de laquelle on considère le mouvement comme du bruit.
+    pub fn update(&mut self, v: f64, dt: f64, min_cutoff: f64, beta: f64, jitter: f64) -> f64 {
         let alpha = |cutoff: f64| {
             let tau = 1.0 / (std::f64::consts::TAU * cutoff);
             1.0 / (1.0 + tau / dt)
@@ -94,7 +95,7 @@ impl OneEuro {
             None => (v, 0.0),
             Some((prev, prev_speed)) => {
                 let speed = prev_speed + alpha(1.0) * ((v - prev) / dt - prev_speed);
-                let a = alpha(min_cutoff + beta * speed.abs());
+                let a = alpha(min_cutoff + beta * (speed.abs() - jitter).max(0.0));
                 (prev + a * (v - prev), speed)
             }
         };
@@ -113,13 +114,19 @@ impl PoseFilter {
         // 1 cm de déplacement « pèse » autant qu'environ 2° de rotation.
         const SPEED: [f64; 6] = [1.0, 1.0, 1.0, 2.0, 2.0, 2.0];
         let min_cutoff = 3.0 * (0.05f64 / 3.0).powf(cfg.smoothing.clamp(0.0, 1.0));
+        // Tête très tournée : le visage est vu de profil et la mesure devient bruitée,
+        // alors que le gain l'amplifie. On lisse d'autant plus à l'arrêt, sans ralentir les mouvements.
+        let k = 1.0 + (p[YAW].abs() - 25.0).max(0.0) / 8.0 + (p[PITCH].abs() - 20.0).max(0.0) / 8.0;
         std::array::from_fn(|i| {
-            self.0[i].update(p[i], dt, min_cutoff * NOISE[i], cfg.reactivity * SPEED[i])
+            // Le tremblement de la mesure a lui aussi une vitesse : sous ce seuil, il ne
+            // doit pas désactiver le lissage. Un vrai mouvement de tête est bien plus rapide.
+            self.0[i].update(p[i], dt, min_cutoff * NOISE[i] / k, cfg.reactivity * SPEED[i], 8.0 * k / SPEED[i])
         })
     }
 }
 
-/// Courbe de réponse d'un axe.
+/// Courbe de réponse d'un axe : zone morte, gain, courbe, puis approche douce du maximum
+/// (la pente diminue près de la limite, ce qui stabilise la vue en regardant derrière).
 pub fn map_axis(v: f64, axis: usize, c: &AxisConfig) -> f64 {
     if !c.enabled {
         return 0.0;
@@ -127,7 +134,7 @@ pub fn map_axis(v: f64, axis: usize, c: &AxisConfig) -> f64 {
     let reference = if axis < X { 30.0 } else { 15.0 };
     let m = (v.abs() - c.deadzone).max(0.0);
     let out = c.gain * m * (m / reference).powf(c.curve - 1.0);
-    let out = if m == 0.0 { 0.0 } else { out.min(c.max) };
+    let out = if m == 0.0 || c.max <= 0.0 { 0.0 } else { c.max * (out / c.max).tanh() };
     out.copysign(if c.invert { -v } else { v })
 }
 
@@ -165,10 +172,16 @@ mod tests {
     #[test]
     fn curves() {
         let c = AxisConfig { enabled: true, invert: false, gain: 2.0, deadzone: 1.0, curve: 1.0, max: 50.0 };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
         assert_eq!(map_axis(0.5, YAW, &c), 0.0);
-        assert_eq!(map_axis(-11.0, YAW, &c), -20.0);
-        assert_eq!(map_axis(90.0, YAW, &c), 50.0);
-        assert_eq!(map_axis(11.0, YAW, &AxisConfig { invert: true, ..c }), -20.0);
+        assert!(near(map_axis(-11.0, YAW, &c), -50.0 * 0.4f64.tanh()));
+        assert!(map_axis(90.0, YAW, &c) <= 50.0 && map_axis(90.0, YAW, &c) > 49.9);
+        assert!(near(map_axis(11.0, YAW, &AxisConfig { invert: true, ..c }), -50.0 * 0.4f64.tanh()));
+        // Petits mouvements quasi inchangés, pente presque nulle près du maximum.
+        let big = AxisConfig { max: 1000.0, ..c };
+        assert!((map_axis(11.0, YAW, &big) - 20.0).abs() < 0.01);
+        let slope = |v: f64| map_axis(v + 0.1, YAW, &c) - map_axis(v, YAW, &c);
+        assert!(slope(40.0) < slope(2.0) / 5.0);
         assert_eq!(map_axis(11.0, YAW, &AxisConfig { enabled: false, ..c }), 0.0);
     }
 
@@ -191,5 +204,27 @@ mod tests {
             out = f.update(&[40.0; 6], 1.0 / 30.0, &cfg);
         }
         assert!(out[YAW] > 36.0, "suivi trop lent : {}", out[YAW]);
+    }
+
+    /// Tête tournée à 50° (regard vers l'arrière) avec une mesure bruitée :
+    /// la vue envoyée au jeu doit rester stable malgré le gain.
+    #[test]
+    fn steady_when_looking_back() {
+        let cfg = Config::default();
+        let mut f = PoseFilter::default();
+        let mut seed = 7u64;
+        let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+        for i in 0..400 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let noise = ((seed >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 3.0;
+            let p = f.update(&[50.0 + noise, 0.0, 0.0, 0.0, 0.0, 0.0], 1.0 / 30.0, &cfg);
+            if i > 200 {
+                let v = map_axis(p[YAW], YAW, &cfg.axes[YAW]);
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+        println!("variation de la vue à 50° avec ±1,5° de bruit : {:.2}°", hi - lo);
+        assert!(hi - lo < 1.0, "{}", hi - lo);
     }
 }

@@ -132,6 +132,8 @@ impl App {
         ui.heading("Filtrage");
         ui.add(egui::Slider::new(&mut c.smoothing, 0.0..=1.0).text("Stabilité au repos"));
         ui.add(egui::Slider::new(&mut c.reactivity, 0.0..=0.3).text("Réactivité en mouvement"));
+        ui.add(egui::Slider::new(&mut c.fluidity, 0.0..=0.2).suffix(" s").text("Fluidité (au prix d'un peu de retard)"));
+        ui.label("Vue trop nerveuse : monte la stabilité ou la fluidité. Vue en retard : monte la réactivité.");
 
         ui.separator();
         ui.heading("Géométrie");

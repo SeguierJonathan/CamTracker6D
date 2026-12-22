@@ -281,7 +281,7 @@ impl Shared {
             let lost = seen.is_some_and(|s| now - s > LOST_HOLD);
             // La caméra donne 30 images par seconde, les jeux en affichent davantage :
             // on glisse vers la dernière mesure au lieu de sauter d'une à l'autre.
-            let (goal, tau) = if lost { ([0.0; 6], 0.5) } else { (goal, 0.02) };
+            let (goal, tau) = if lost { ([0.0; 6], 0.5) } else { (goal, cfg.fluidity.max(0.005)) };
             let a = 1.0 - (-dt / tau).exp();
             for i in 0..6 {
                 pose[i] += (goal[i] - pose[i]) * a;
