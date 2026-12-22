@@ -35,6 +35,14 @@ fn float(b: &[u8], at: usize) -> f32 {
 #[test]
 fn games_read_the_pose() {
     let mut app = FreeTrack::new(false).unwrap();
+    let np = Dll::load("NPClient64.dll");
+    let get: GetData = unsafe { std::mem::transmute(np.get("NP_GetData")) };
+    let mut buf = [0u8; 68];
+
+    // Tête au centre : tous les axes à 0, le jeu doit quand même voir un suivi actif.
+    app.send(&[0.0; 6], &[0.0; 6]);
+    assert_eq!(unsafe { get(buf.as_mut_ptr()) }, 0, "tête au centre vue comme désactivée");
+
     let pose = [45.0, -30.0, 10.0, 5.0, 6.0, -7.0];
 
     // FreeTrack : radians et millimètres, sans transformation.
@@ -46,8 +54,6 @@ fn games_read_the_pose() {
     assert_eq!([float(&raw, 24), float(&raw, 28), float(&raw, 32)], [-50.0, 60.0, -70.0]);
 
     // TrackIR sans clé.
-    let np = Dll::load("NPClient64.dll");
-    let get: GetData = unsafe { std::mem::transmute(np.get("NP_GetData")) };
     let set_id: SetId = unsafe { std::mem::transmute(np.get("NP_RegisterProgramProfileID")) };
     let mut plain = [0u8; 68];
     assert_eq!(unsafe { get(plain.as_mut_ptr()) }, 0);
@@ -68,7 +74,6 @@ fn games_read_the_pose() {
     unsafe { set_id(id) };
     app.send(&pose, &pose);
     assert!(app.game.is_some());
-    let mut buf = [0u8; 68];
     unsafe { get(buf.as_mut_ptr()) };
     assert_ne!(buf[8..], plain[8..], "données non brouillées");
     let mut var = 0x88u8;
@@ -77,6 +82,10 @@ fn games_read_the_pose() {
         var = var.wrapping_add(i as u8).wrapping_add(buf[i]);
     }
     check(&buf);
+
+    // Application fermée : le jeu doit voir le suivi arrêté.
+    drop(app);
+    assert_eq!(unsafe { get(buf.as_mut_ptr()) }, 1);
 }
 
 fn app_key(id: u16) -> Option<[u8; 8]> {

@@ -78,7 +78,9 @@ fn scramble(buf: &mut [u8; TIR_SIZE], key: &[u8; 8]) {
 fn encode(ft: &FtData, frame: i16, key: Option<[u8; 8]>) -> ([u8; TIR_SIZE], i32) {
     let ang = |v: f32| (v * AXIS_MAX / std::f32::consts::PI).clamp(-AXIS_MAX, AXIS_MAX);
     let pos = |v: f32| (v * AXIS_MAX / 500.0).clamp(-AXIS_MAX, AXIS_MAX);
-    let running = [ft.yaw, ft.pitch, ft.roll, ft.x, ft.y, ft.z].iter().any(|v| *v != 0.0);
+    // Actif dès que l'application publie (compteur non nul), même tête au centre :
+    // ETS2 abandonne définitivement le suivi s'il reçoit « désactivé ».
+    let running = ft.data_id != 0;
     let status = if running { STATUS_OK } else { STATUS_DISABLED };
     let mut d = TirData {
         status: status as i16,

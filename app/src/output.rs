@@ -140,7 +140,8 @@ mod freetrack {
                 self.game = Some(found.map_or_else(|| format!("jeu inconnu (n° {id})"), |g| g.0));
             }
             // Reste loin du seuil où les DLL FreeTrack remettent le compteur à zéro.
-            self.data_id = (self.data_id + 1) % (1 << 28);
+            // Jamais 0 : pour la DLL TrackIR, 0 signifie que l'application est arrêtée.
+            self.data_id = self.data_id % ((1 << 28) - 1) + 1;
             self.shm.write(&to_freetrack(p, raw, self.data_id));
         }
     }
